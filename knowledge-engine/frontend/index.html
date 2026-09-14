@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuralSearch — Enterprise Knowledge Engine</title>
+  <meta name="description" content="Enterprise knowledge discovery powered by deep retrieval and synthesis across Slack, Notion, and GitHub." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=2" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- ══ HEADER ══════════════════════════════════════════════════════════ -->
+    <header class="app-header" role="banner">
+      <div class="header-brand">
+        <span class="brand-name">NeuralSearch</span>
+        <span class="brand-sep">/</span>
+        <span class="brand-desc">Enterprise Knowledge</span>
+      </div>
+      <nav class="header-nav" role="navigation" aria-label="Primary navigation">
+        <a href="#/chat" class="nav-link" data-route="#/chat">Search & Chat</a>
+        <a href="#/sources" class="nav-link" data-route="#/sources">Indexed Sources</a>
+        <a href="#/ingest" class="nav-link" data-route="#/ingest">Connect & Ingest</a>
+      </nav>
+      <div class="header-actions">
+        <div class="kb-status" id="kb-status" role="status" aria-live="polite">
+          <span class="kb-dot" id="kb-dot" data-state="loading"></span>
+          <span id="kb-label">Connecting…</span>
+        </div>
+        <button class="btn btn-secondary" id="btn-seed" disabled aria-busy="false">Sync Knowledge Base</button>
+      </div>
+    </header>
+
+    <!-- ══ MAIN ════════════════════════════════════════════════════════════ -->
+    <main id="main-content" role="main">
+
+      <!-- ── VIEW: CHAT & SEARCH ──────────────────────────────────────────── -->
+      <div data-panel="#/chat" class="view-chat">
+        
+        <!-- Search History Sidebar -->
+        <aside class="history-sidebar" aria-label="Search History">
+          <div class="history-header">
+            <h2 class="sidebar-heading">Search History</h2>
+            <button class="btn-text-muted" id="btn-clear-history" title="Clear all search history">Clear</button>
+          </div>
+          
+          <div class="history-list" id="history-list" role="list">
+            <!-- Rendered dynamically -->
+            <div class="history-empty" id="history-empty">
+              <span>No past searches</span>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <div class="chat-main">
+          <!-- Global/View Error Banner -->
+          <div class="error-banner" id="chat-error" hidden role="alert" aria-live="assertive">
+            <span id="chat-error-msg"></span>
+            <button class="btn-inline-action" id="chat-error-retry">Retry query</button>
+          </div>
+
+          <!-- Message Thread -->
+          <div class="chat-messages" id="chat-messages" role="log" aria-live="polite" aria-label="Search conversation">
+            <!-- Empty state -->
+            <div id="welcome-state" class="empty-state">
+              <h1 class="welcome-heading">Enterprise Knowledge & Agent Harness</h1>
+              <p class="welcome-body">Ask questions across connected team knowledge bases (Slack, Notion, GitHub) or instruct the ReAct agent to interact with live MCP tools with Human-in-the-Loop safeguards.</p>
+              
+              <div class="example-queries">
+                <span class="text-label">Suggested Inquiries & Agent Tasks</span>
+                <button class="example-btn" data-query="How does our RAG pipeline handle latency optimization?">How does our RAG pipeline handle latency optimization?</button>
+                <button class="example-btn" data-query="What is the status of PR #104 on GitHub?">What is the status of PR #104 on GitHub? (Live MCP Read)</button>
+                <button class="example-btn" data-query="Create a ticket for investigating memory leak in worker pods">Create a ticket for investigating memory leak in worker pods (MCP Write + HITL)</button>
+                <button class="example-btn" data-query="What OAuth security vulnerabilities were found and how were they fixed?">What OAuth security vulnerabilities were found and how were they fixed?</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Query Input Area -->
+          <div class="chat-input-area">
+            <!-- Filter Bar -->
+            <div class="filter-controls">
+              <div class="filter-group" role="group" aria-label="Filter by source system">
+                <span class="filter-label">Source:</span>
+                <button class="filter-btn active" data-source="" aria-pressed="true">All</button>
+                <button class="filter-btn" data-source="slack" aria-pressed="false">Slack</button>
+                <button class="filter-btn" data-source="notion" aria-pressed="false">Notion</button>
+                <button class="filter-btn" data-source="github" aria-pressed="false">GitHub</button>
+              </div>
+
+              <div class="filter-divider"></div>
+
+              <div class="filter-group" role="group" aria-label="Filter by recency">
+                <span class="filter-label">Timeframe:</span>
+                <button class="filter-btn active" data-date="" aria-pressed="true">All time</button>
+                <button class="filter-btn" data-date="7d" aria-pressed="false">Past 7 days</button>
+                <button class="filter-btn" data-date="30d" aria-pressed="false">Past 30 days</button>
+              </div>
+            </div>
+
+            <!-- Input Box -->
+            <div class="input-row">
+              <textarea
+                id="query-input"
+                class="query-textarea"
+                placeholder="Ask a question or search documents (e.g. 'What is our deployment runbook for SEV-1 incidents?')"
+                rows="1"
+                maxlength="500"
+                aria-label="Search query"
+                aria-describedby="input-hint"
+              ></textarea>
+              <button class="btn btn-primary" id="send-btn" disabled aria-disabled="true">
+                <span>Search</span>
+              </button>
+            </div>
+
+            <div class="input-meta-row">
+              <span class="input-hint" id="input-hint" role="alert"></span>
+              <span class="char-count" id="char-count" aria-live="polite">0 / 500</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ── VIEW: SOURCES ────────────────────────────────────────────────── -->
+      <div data-panel="#/sources" hidden class="view-content">
+        <div class="content-page">
+          <div class="page-header">
+            <h1 class="page-h1">Connected Knowledge Sources</h1>
+            <p class="page-desc">Comprehensive catalog of indexed internal enterprise resources across communication channels, wikis, and repositories.</p>
+          </div>
+
+          <!-- Loading state -->
+          <div id="sources-loading" style="display: none;" class="skeleton-block" aria-label="Loading sources catalog…">
+            <div class="skel-line"></div>
+            <div class="skel-line short"></div>
+            <div class="skel-line"></div>
+            <div class="skel-line short"></div>
+          </div>
+
+          <!-- Error state -->
+          <div id="sources-error" style="display: none;" class="error-banner" role="alert">
+            <span id="sources-error-msg">Failed to load sources catalog.</span>
+            <button class="btn-inline-action" id="sources-retry">Retry</button>
+          </div>
+
+          <!-- Empty state -->
+          <div id="sources-empty" style="display: none;" class="empty-state compact">
+            <p class="welcome-body">No documents currently indexed in the knowledge base.</p>
+            <button class="btn btn-primary" id="sources-seed-cta">Sync Knowledge Base</button>
+          </div>
+
+          <!-- Sources Content -->
+          <div id="sources-content" style="display: none;">
+            <!-- Control Toolbar -->
+            <div class="sources-toolbar">
+              <div class="sources-metrics">
+                <span class="metric-chip" id="sources-count-chip"><strong id="sources-count-val">0</strong> Connected Sources</span>
+                <span class="metric-chip" id="chunks-count-chip"><strong id="chunks-count-val">0</strong> Chunks</span>
+                <span class="metric-chip text-muted" id="tokens-count-chip">~0 tokens</span>
+              </div>
+              <div class="sources-controls">
+                <div class="view-switch-group">
+                  <button type="button" class="btn-toggle active" id="btn-view-grouped">Grouped Sources</button>
+                  <button type="button" class="btn-toggle" id="btn-view-raw">Raw Chunks</button>
+                </div>
+                <input type="text" id="sources-search-input" class="form-input form-input-compact" placeholder="Filter sources or files..." />
+              </div>
+            </div>
+
+            <!-- 1. Executive Grouped Sources Catalog (Default) -->
+            <div id="sources-grouped-container" class="sources-card-grid"></div>
+
+            <!-- 2. Raw Chunks Stream (Debug Mode) -->
+            <div id="sources-raw-container" style="display: none;">
+              <div class="table-container">
+                <table class="data-table sources-table" id="sources-table">
+                  <thead>
+                    <tr>
+                      <th style="width: 100px;">Platform</th>
+                      <th style="width: 180px;">Channel / Scope</th>
+                      <th>Document / File Title</th>
+                      <th style="width: 110px;">Indexed Date</th>
+                      <th>Chunk Excerpt</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sources-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── VIEW: INGESTION HUB ─────────────────────────────────────────── -->
+      <div data-panel="#/ingest" hidden class="view-content">
+        <div class="content-page">
+          <div class="page-header">
+            <h1 class="page-h1">Connect Knowledge & Ingest Data</h1>
+            <p class="page-desc">Add new GitHub repositories, upload technical documents, or paste notes to automatically chunk and embed into your vector knowledge base.</p>
+          </div>
+
+          <!-- Ingestion Status Banner -->
+          <div id="ingest-status-box" style="display: none;" class="ingest-status-box" role="status" aria-live="polite">
+            <div class="ingest-status-spinner" id="ingest-spinner"></div>
+            <div class="ingest-status-content" style="flex: 1;">
+              <h4 id="ingest-status-title">Processing Knowledge...</h4>
+              <p id="ingest-status-desc">Fetching repository files and generating neural embeddings...</p>
+            </div>
+            <button type="button" id="ingest-status-close" class="btn-icon" style="color: var(--text-3); font-size: 1.2rem; line-height: 1; padding: 4px;" aria-label="Dismiss">&times;</button>
+          </div>
+
+          <!-- 3-Card Ingestion Grid -->
+          <div class="ingest-grid">
+            
+            <!-- Card 1: GitHub Repository -->
+            <div class="ingest-card">
+              <div class="card-icon-header">
+                <span class="card-badge">GitHub</span>
+                <span class="card-type-label">Repository</span>
+              </div>
+              <h3 class="card-title">Index GitHub Codebase</h3>
+              <p class="card-desc">Recursively clone & chunk all markdown, code, and documentation from any public or private repository.</p>
+              
+              <form id="form-ingest-github" class="ingest-form">
+                <div class="form-group">
+                  <label class="form-label" for="gh-repo-input">Repository (owner/repo or URL)</label>
+                  <input type="text" id="gh-repo-input" class="form-input" placeholder="e.g. hongjarren/FYP-CODEBASE" required />
+                </div>
+                <div class="form-row">
+                  <div class="form-group flex-1">
+                    <label class="form-label" for="gh-branch-input">Branch</label>
+                    <input type="text" id="gh-branch-input" class="form-input" placeholder="main" value="main" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="gh-token-input">Personal Access Token (optional)</label>
+                  <input type="password" id="gh-token-input" class="form-input" placeholder="Leave blank to use server token" />
+                  <span class="form-hint">Uses GITHUB_PERSONAL_ACCESS_TOKEN from backend/.env by default.</span>
+                </div>
+                <button type="submit" class="btn btn-primary btn-full" id="btn-submit-github">
+                  <span>Fetch & Embed Repository</span>
+                </button>
+              </form>
+            </div>
+
+            <!-- Card 2: Document / File Upload -->
+            <div class="ingest-card">
+              <div class="card-icon-header">
+                <span class="card-badge badge-purple">Files</span>
+                <span class="card-type-label">Upload</span>
+              </div>
+              <h3 class="card-title">Upload Local Documents</h3>
+              <p class="card-desc">Upload PDFs, Markdown wikis, Python scripts, or SQL dumps from your computer to be indexed.</p>
+              
+              <form id="form-ingest-upload" class="ingest-form">
+                <div class="form-group">
+                  <label class="form-label" for="file-upload-input">Select Files (.md, .py, .txt, .sql, .json)</label>
+                  <input type="file" id="file-upload-input" class="form-file-input" multiple required accept=".md,.py,.txt,.sql,.json,.ts,.tsx,.yaml,.yml" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="upload-category">Knowledge Category</label>
+                  <select id="upload-category" class="form-select">
+                    <option value="Engineering Wiki">Engineering Wiki / Notion</option>
+                    <option value="Architecture Runbook">Architecture & Runbooks</option>
+                    <option value="Research & ML">Research & Machine Learning</option>
+                    <option value="API & Backend">API & Backend Specs</option>
+                  </select>
+                </div>
+                <div class="file-list-preview" id="file-list-preview"></div>
+                <button type="submit" class="btn btn-primary btn-full" id="btn-submit-upload">
+                  <span>Chunk & Index Files</span>
+                </button>
+              </form>
+            </div>
+
+            <!-- Card 3: Direct Text / Notes -->
+            <div class="ingest-card">
+              <div class="card-icon-header">
+                <span class="card-badge badge-green">Notes</span>
+                <span class="card-type-label">Direct Paste</span>
+              </div>
+              <h3 class="card-title">Paste Notes & Runbooks</h3>
+              <p class="card-desc">Directly paste meeting transcripts, incident summaries, or architectural notes for instant vectorization.</p>
+              
+              <form id="form-ingest-text" class="ingest-form">
+                <div class="form-group">
+                  <label class="form-label" for="text-title-input">Document Title</label>
+                  <input type="text" id="text-title-input" class="form-input" placeholder="e.g. SEV-1 Incident Postmortem 2026" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="text-type-select">Source Category</label>
+                  <select id="text-type-select" class="form-select">
+                    <option value="notion">Notion Wiki</option>
+                    <option value="slack">Slack Channel Thread</option>
+                    <option value="doc">Technical Runbook</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="text-content-input">Content / Notes</label>
+                  <textarea id="text-content-input" class="form-textarea" rows="4" placeholder="Paste markdown or raw text here..." required></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary btn-full" id="btn-submit-text">
+                  <span>Embed & Store Knowledge</span>
+                </button>
+              </form>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- Toast Notification Stack -->
+  <div class="toast-stack" id="toast-stack" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="app.js?v=2"></script>
+</body>
+</html>

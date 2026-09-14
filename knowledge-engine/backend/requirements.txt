@@ -1,0 +1,18 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+chromadb==0.5.15
+sentence-transformers==3.1.1
+torch==2.4.1
+transformers==4.44.2
+openai==1.51.0
+python-dotenv==1.0.1
+pydantic==2.9.2
+numpy==1.26.4
+sse-starlette==2.1.3
+python-multipart==0.0.9
+asyncpg==0.31.0
+aiosqlite==0.22.1
+httpx==0.27.2
+# HuggingFace Guardrail: token-classification NER model (dslim/bert-base-NER)
+# Model downloads automatically on first use (~400MB, runs on CPU)
+# transformers pipeline("ner") is already supported by the transformers version above
