@@ -26,6 +26,16 @@
         <a href="#/ingest" class="nav-link" data-route="#/ingest">Connect & Ingest</a>
       </nav>
       <div class="header-actions">
+        <div class="agent-mode-toggle" id="agent-mode-toggle" title="Switch between single-agent and multi-agent architecture">
+          <button class="mode-btn active" data-mode="single" id="mode-single">
+            <span class="mode-icon">⚡</span>
+            <span class="mode-label">Fast ReAct</span>
+          </button>
+          <button class="mode-btn" data-mode="multi" id="mode-multi">
+            <span class="mode-icon">🧠</span>
+            <span class="mode-label">Multi-Agent</span>
+          </button>
+        </div>
         <div class="kb-status" id="kb-status" role="status" aria-live="polite">
           <span class="kb-dot" id="kb-dot" data-state="loading"></span>
           <span id="kb-label">Connecting…</span>

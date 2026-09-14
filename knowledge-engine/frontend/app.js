@@ -30,6 +30,7 @@ const AppState = {
     kbCount: 0,
     activeRoute: '#/chat',
     lastFailedQuery: null,
+    agentMode: 'single',     // 'single' (ReAct Tool-RAG) | 'multi' (Supervisor + Specialists)
   },
 
   _listeners: [],
@@ -45,6 +46,7 @@ const AppState = {
         if (typeof parsed.draftQuery === 'string') this._data.draftQuery = parsed.draftQuery;
         if (typeof parsed.sourceFilter === 'string') this._data.sourceFilter = parsed.sourceFilter;
         if (typeof parsed.dateFilter === 'string') this._data.dateFilter = parsed.dateFilter;
+        if (typeof parsed.agentMode === 'string') this._data.agentMode = parsed.agentMode;
       }
     } catch (e) {
       console.warn('Could not read state from localStorage:', e);
@@ -80,6 +82,7 @@ const AppState = {
         draftQuery: this._data.draftQuery,
         sourceFilter: this._data.sourceFilter,
         dateFilter: this._data.dateFilter,
+        agentMode: this._data.agentMode,
       }));
     } catch (e) {
       console.warn('Could not persist state:', e);
@@ -579,6 +582,7 @@ const ChatView = {
       date_filter: AppState.get().dateFilter || null,
       conversation_history: AppState.get().conversationHistory,
       stream: true,
+      agent_mode: AppState.get().agentMode || 'single',
     };
 
     try {
@@ -595,14 +599,14 @@ const ChatView = {
               break;
 
             case 'thought':
-              assistantMsg.addThought(event.content);
+              assistantMsg.addThought(event.content, event.agent_name);
               assistantMsg.setStatus(event.content.slice(0, 55) + '…');
               this._scrollToBottom();
               break;
 
             case 'action':
             case 'tool_call':
-              assistantMsg.addAction(event.tool, event.tool_input || event.arguments || event.payload);
+              assistantMsg.addAction(event.tool, event.tool_input || event.arguments || event.payload, event.agent_name);
               assistantMsg.setStatus(`Dispatching ${event.tool}…`);
               this._scrollToBottom();
               break;
@@ -631,8 +635,19 @@ const ChatView = {
 
             case 'tool_result':
             case 'observation':
-              assistantMsg.addObservation(event.tool, event.summary || (typeof event.data === 'string' ? event.data : ''), event.data);
+              assistantMsg.addObservation(event.tool, event.summary || (typeof event.data === 'string' ? event.data : ''), event.data, event.agent_name);
               assistantMsg.setStatus('Processing retrieved findings…');
+              this._scrollToBottom();
+              break;
+
+            case 'specialist_result':
+              assistantMsg.addObservation(
+                event.agent_name || 'Specialist',
+                event.content ? event.content.slice(0, 200) + (event.content.length > 200 ? '…' : '') : 'Specialist completed.',
+                event.data,
+                event.agent_name
+              );
+              assistantMsg.setStatus(`${event.agent_name || 'Specialist'} completed.`);
               this._scrollToBottom();
               break;
 
@@ -735,12 +750,13 @@ const ChatView = {
     // ── 1. Glass Box: Collapsible ReAct Agent Trace ──────────────────────────
     let stepCount = 0;
     const glassBox = document.createElement('div');
+    const isMultiMode = (AppState.get().agentMode === 'multi');
     glassBox.className = 'agent-glass-box active';
     glassBox.innerHTML = `
       <div class="agent-glass-header" role="button" tabindex="0" title="Click to toggle agent trace logs">
         <div class="agent-glass-meta">
           <span class="agent-pulse-dot"></span>
-          <span class="agent-title-badge">ReAct Agent Execution</span>
+          <span class="agent-title-badge">${isMultiMode ? '🧠 Multi-Agent Supervisor' : '⚡ ReAct Agent Execution'}</span>
           <span class="agent-steps-badge">0 steps</span>
         </div>
         <div class="agent-toggle-btn">
@@ -920,12 +936,16 @@ const ChatView = {
           btn.addEventListener('click', () => onSelect(btn.textContent));
         });
       },
-      addThought(content) {
+      addThought(content, agentName) {
         updateStepCount();
         const item = document.createElement('div');
         item.className = 'agent-step-item';
+        const agentBadge = agentName
+          ? `<span class="badge-agent badge-agent-${agentName.toLowerCase().replace(/\s+/g, '-')}">${escapeHtml(agentName)}</span>`
+          : '';
         item.innerHTML = `
           <div class="agent-step-head">
+            ${agentBadge}
             <span class="badge-thought">THOUGHT</span>
           </div>
           <div class="agent-step-text">${escapeHtml(content)}</div>
@@ -933,7 +953,7 @@ const ChatView = {
         glassBody.appendChild(item);
         glassBody.scrollTop = glassBody.scrollHeight;
       },
-      addAction(tool, toolInput) {
+      addAction(tool, toolInput, agentName) {
         updateStepCount();
         const item = document.createElement('div');
         item.className = 'agent-step-item';
@@ -943,8 +963,12 @@ const ChatView = {
         } catch (e) {
           argsStr = String(toolInput);
         }
+        const agentBadge = agentName
+          ? `<span class="badge-agent badge-agent-${agentName.toLowerCase().replace(/\s+/g, '-')}">${escapeHtml(agentName)}</span>`
+          : '';
         item.innerHTML = `
           <div class="agent-step-head">
+            ${agentBadge}
             <span class="badge-action">ACTION: ${escapeHtml(tool)}</span>
           </div>
           <pre class="agent-step-code">${escapeHtml(argsStr)}</pre>
@@ -952,12 +976,16 @@ const ChatView = {
         glassBody.appendChild(item);
         glassBody.scrollTop = glassBody.scrollHeight;
       },
-      addObservation(tool, summary, data) {
+      addObservation(tool, summary, data, agentName) {
         updateStepCount();
         const item = document.createElement('div');
         item.className = 'agent-step-item';
+        const agentBadge = agentName
+          ? `<span class="badge-agent badge-agent-${agentName.toLowerCase().replace(/\s+/g, '-')}">${escapeHtml(agentName)}</span>`
+          : '';
         item.innerHTML = `
           <div class="agent-step-head">
+            ${agentBadge}
             <span class="badge-observation">OBSERVATION</span>
             <span style="font-size: 0.72rem; color: var(--text-3);">${escapeHtml(tool)}</span>
           </div>
@@ -1674,4 +1702,31 @@ document.addEventListener('DOMContentLoaded', () => {
   SourcesView.init();
   IngestView.init();
   Router.init();
+
+  // ── Agent Mode Toggle ────────────────────────────────────────────────────
+  const modeToggle = document.getElementById('agent-mode-toggle');
+  if (modeToggle) {
+    const modeBtns = modeToggle.querySelectorAll('.mode-btn');
+    const currentMode = AppState.get().agentMode || 'single';
+
+    // Restore saved mode
+    modeBtns.forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-mode') === currentMode);
+    });
+
+    modeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-mode');
+        modeBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        AppState.set({ agentMode: mode });
+        Toast.show(
+          mode === 'multi'
+            ? '🧠 Multi-Agent Supervisor mode activated'
+            : '⚡ Fast ReAct single-agent mode activated',
+          'info'
+        );
+      });
+    });
+  }
 });

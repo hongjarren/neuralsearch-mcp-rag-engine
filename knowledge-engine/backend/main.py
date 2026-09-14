@@ -37,6 +37,7 @@ _retrieval_pipeline = None
 _mcp_client = None
 _github_mcp = None
 _agent_harness = None
+_supervisor_harness = None
 
 
 def get_vector_store():
@@ -89,6 +90,22 @@ def get_agent():
     return _agent_harness
 
 
+def get_supervisor():
+    global _supervisor_harness
+    if _supervisor_harness is None:
+        # Ensure pipeline getter is registered (tools module needs it)
+        set_pipeline_getter(get_pipeline)
+        vs = get_vector_store()
+        from agent.tool_retriever import ToolRetriever
+        from agent.supervisor import SupervisorOrchestrator
+        tr = ToolRetriever.get_instance(embed_model=vs.embed_model)
+        _supervisor_harness = SupervisorOrchestrator(
+            github_mcp=get_github_mcp_client(),
+            tool_retriever=tr,
+        )
+    return _supervisor_harness
+
+
 from db.session_manager import (
     init_db,
     close_db,
@@ -139,6 +156,7 @@ class ChatRequest(BaseModel):
     date_filter: Optional[str] = None          # '7d' | '30d' | None
     conversation_history: List[ConversationTurn] = []
     stream: bool = True
+    agent_mode: Optional[str] = "single"      # 'single' (ReAct Tool-RAG) | 'multi' (Supervisor + Specialists)
 
 
 class ActionDecisionRequest(BaseModel):
@@ -641,7 +659,9 @@ async def chat_sse(request: ChatRequest):
     Thoughts, Tool Invocations, HITL Approval gates, Observations, Citations, and Final Token Synthesis.
     Now fully backed by persistent session memory across turns.
     """
-    agent = get_agent()
+    # Select agent engine based on mode
+    use_multi = (request.agent_mode or "single").strip().lower() == "multi"
+    agent = get_supervisor() if use_multi else get_agent()
 
     # Resolve or create persistent session ID
     session_id = request.session_id.strip() if request.session_id and request.session_id.strip() else str(uuid.uuid4())
@@ -662,13 +682,13 @@ async def chat_sse(request: ChatRequest):
         full_response = ""
 
         try:
-            # Inform frontend of agent lifecycle start with session_id & trace_id
-            yield f"data: {json.dumps({'type': 'agent_start', 'query': request.query, 'session_id': session_id, 'trace_id': trace.trace_id})}\n\n"
+            # Inform frontend of agent lifecycle start with session_id, trace_id, and mode
+            yield f"data: {json.dumps({'type': 'agent_start', 'query': request.query, 'session_id': session_id, 'trace_id': trace.trace_id, 'agent_mode': 'multi' if use_multi else 'single'})}\n\n"
             await asyncio.sleep(0.02)
 
             history = [{"role": t.role, "content": t.content} for t in request.conversation_history]
 
-            # Run ReAct Loop with session memory injection & sliding window
+            # Run agent loop (ReAct single-agent OR Supervisor multi-agent)
             async for event in agent.run(
                 query=request.query,
                 source_filter=request.source_filter,
