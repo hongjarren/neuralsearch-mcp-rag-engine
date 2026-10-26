@@ -12,9 +12,10 @@
 
 'use strict';
 
-const API_BASE = (window.location.origin && window.location.origin.startsWith('http'))
-  ? window.location.origin
-  : 'http://localhost:8000';
+// In local development (e.g. port 3000), backend API runs on port 8000
+const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  ? 'http://localhost:8000'
+  : (window.location.origin && window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:8000');
 
 // ── AppState: Centralized State Management ────────────────────────────────────
 const AppState = {

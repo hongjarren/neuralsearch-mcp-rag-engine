@@ -657,6 +657,15 @@ class SupervisorOrchestrator:
                     yield {"type": "content", "content": tok, "token": tok, "agent_name": "Supervisor"}
                     await asyncio.sleep(0.015)
                 yield {"type": "llm_done", "full_response": final_text, "agent_name": "Supervisor"}
+
+                # Finish trace and emit telemetry event
+                t = tracer.get_current_trace()
+                if t:
+                    t.finish()
+                    yield {
+                        "type": "telemetry",
+                        "data": t.to_summary_dict(),
+                    }
                 return
 
             # Process each tool call (delegation)
@@ -771,6 +780,20 @@ class SupervisorOrchestrator:
                 timeout=60.0,
             )
             final_text = final_res.choices[0].message.content or ""
+
+            # Telemetry for supervisor final synthesis
+            t = tracer.get_current_trace()
+            if t:
+                usage = getattr(final_res, "usage", None)
+                p_tok = getattr(usage, "prompt_tokens", 0) if usage else 0
+                c_tok = getattr(usage, "completion_tokens", 0) if usage else 0
+                t.record_token_usage(
+                    model=f_model,
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    latency_ms=0,
+                    call_type="supervisor_synthesis",
+                )
         except Exception as e:
             logger.error(f"Supervisor final synthesis failed: {e}")
             final_text = "Multi-agent workflow completed but synthesis generation encountered an error."
@@ -781,3 +804,12 @@ class SupervisorOrchestrator:
             yield {"type": "content", "content": tok, "token": tok, "agent_name": "Supervisor"}
             await asyncio.sleep(0.015)
         yield {"type": "llm_done", "full_response": final_text, "agent_name": "Supervisor"}
+
+        # Finish trace and emit telemetry event
+        t = tracer.get_current_trace()
+        if t:
+            t.finish()
+            yield {
+                "type": "telemetry",
+                "data": t.to_summary_dict(),
+            }

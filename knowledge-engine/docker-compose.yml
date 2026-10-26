@@ -1,0 +1,60 @@
+version: "3.8"
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: knowledge-engine-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      - PYTHONUNBUFFERED=1
+      - HF_HUB_DISABLE_SYMLINKS_WARNING=1
+      - HF_HOME=/app/cache/huggingface
+      - PORT=8000
+    volumes:
+      # Persistent ChromaDB vector index
+      - backend-chroma:/app/chroma_db
+      # HuggingFace dense embedding & cross-encoder model cache
+      - backend-hf-cache:/app/cache/huggingface
+      # Automated evaluation scorecards & report exports
+      - backend-eval-results:/app/eval/results
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    networks:
+      - knowledge-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: knowledge-engine-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - knowledge-net
+
+volumes:
+  backend-chroma:
+    driver: local
+  backend-hf-cache:
+    driver: local
+  backend-eval-results:
+    driver: local
+
+networks:
+  knowledge-net:
+    driver: bridge

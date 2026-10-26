@@ -1,0 +1,112 @@
+name: AI Engineering CI & RAG Regression Harness
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  rag-quality-and-regression:
+    name: LLM Eval Harness & System Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: "pip"
+          cache-dependency-path: "knowledge-engine/backend/requirements.txt"
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl build-essential
+
+      - name: Install Backend Dependencies
+        working-directory: ./knowledge-engine/backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Syntax & Module Compilation Check
+        working-directory: ./knowledge-engine/backend
+        run: |
+          python -m py_compile \
+            main.py \
+            agent/supervisor.py \
+            agent/react_engine.py \
+            tasks/ingestion_worker.py \
+            cache/semantic_cache.py \
+            telemetry/tracer.py \
+            telemetry/cost_tracker.py \
+            eval/run_eval.py \
+            eval/evaluator.py
+
+      - name: Run Core Phase 2 & 3 Component Validation
+        working-directory: ./knowledge-engine/backend
+        env:
+          PYTHONPATH: .
+        run: |
+          python -c "
+          from cache.semantic_cache import SemanticResponseCache
+          from tasks.ingestion_worker import IngestionWorkerQueue, TaskStatus
+          from telemetry.cost_tracker import GlobalCostTracker
+          from telemetry.tracer import DistributedTracer
+
+          # 1. Validate Semantic Cache
+          cache = SemanticResponseCache()
+          cache.store('query-1', [0.1]*384, 'mock answer', citations=[], agent_mode='single')
+          assert cache.size == 1
+          print('[CI PASS] Semantic Response Cache verified.')
+
+          # 2. Validate Ingestion Worker Queue
+          queue = IngestionWorkerQueue()
+          t = queue.create_task('https://github.com/owner/repo')
+          assert t.status == TaskStatus.QUEUED
+          print('[CI PASS] Ingestion Worker Queue verified.')
+
+          # 3. Validate Telemetry & Trace Spans
+          tracer = DistributedTracer()
+          trace = tracer.start_trace('test-query', session_id='ci-sess')
+          trace.record_span('dense_retrieval', 45.2, {'hits': 10})
+          trace.finish(status='success')
+          assert trace.total_duration_ms >= 0
+          print('[CI PASS] Distributed Telemetry & Tracing verified.')
+          "
+
+      - name: Run Evaluation Benchmark Smoke Test
+        working-directory: ./knowledge-engine/backend
+        env:
+          PYTHONPATH: .
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          # Runs quick smoke evaluation if API keys are configured, otherwise skips gracefully
+          if [ -n "$GROQ_API_KEY" ] || [ -n "$NVIDIA_API_KEY" ]; then
+            python -m eval.run_eval --limit 2 --output ./eval/results/
+          else
+            echo "LLM API keys not detected in CI secrets; running golden dataset integrity check."
+            python -c "
+            import json
+            with open('eval/golden_dataset.json', 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            assert len(data) >= 20, f'Expected >= 20 golden questions, found {len(data)}'
+            print(f'[CI PASS] Golden benchmark dataset contains {len(data)} verified queries.')
+            "
+          fi
+
+      - name: Archive Evaluation Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rag-evaluation-scorecards
+          path: |
+            knowledge-engine/backend/eval/results/*.md
+            knowledge-engine/backend/eval/results/*.json
+          if-no-files-found: ignore

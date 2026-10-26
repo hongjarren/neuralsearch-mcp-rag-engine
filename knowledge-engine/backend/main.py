@@ -21,6 +21,8 @@ from agent.tools import set_pipeline_getter
 from mcp_bridge.client import MCPClient
 from mcp_github_client import GitHubMCPClient
 from telemetry import tracer, GlobalCostTracker
+from tasks import ingestion_queue
+from cache import semantic_cache
 
 load_dotenv()
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -523,6 +525,78 @@ async def ingest_github(request: GitHubIngestRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+# ── Phase 3: Background Ingestion Queue Endpoints ────────────────────────────
+
+class AsyncRepoIngestRequest(BaseModel):
+    repo: str
+    branch: Optional[str] = "main"
+    token: Optional[str] = None
+    file_extensions: Optional[List[str]] = None
+
+
+@app.post("/api/v1/ingest/github/async", status_code=202)
+@app.post("/api/v1/ingest/repo", status_code=202)
+async def ingest_github_async(request: AsyncRepoIngestRequest):
+    """
+    Submits a GitHub repository to the background ingestion queue.
+    Returns task_id immediately (HTTP 202 Accepted) without blocking the event loop.
+    Clients can poll /api/v1/ingest/status/{task_id} for real-time progress.
+    """
+    task = ingestion_queue.submit_repo_ingestion(
+        repo=request.repo,
+        branch=request.branch or "main",
+        token=request.token,
+        allowed_extensions=request.file_extensions,
+        vector_store_getter=get_vector_store,
+    )
+    return {
+        "status": "queued",
+        "task_id": task.task_id,
+        "repo": task.repo,
+        "branch": task.branch,
+        "message": f"Ingestion task {task.task_id} queued. Poll /api/v1/ingest/status/{task.task_id} for live progress.",
+    }
+
+
+@app.get("/api/v1/ingest/status/{task_id}")
+async def get_ingestion_task_status(task_id: str):
+    """Fetches status, progress percent, and metrics for an ingestion task."""
+    task = ingestion_queue.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Ingestion task '{task_id}' not found.")
+    return task.to_dict()
+
+
+@app.get("/api/v1/ingest/tasks")
+async def list_ingestion_tasks(limit: int = 20):
+    """Lists recent background ingestion tasks."""
+    return {"tasks": ingestion_queue.list_tasks(limit=limit)}
+
+
+@app.post("/api/v1/ingest/cancel/{task_id}")
+async def cancel_ingestion_task(task_id: str):
+    """Aborts a currently running or queued background ingestion task."""
+    cancelled = ingestion_queue.cancel_task(task_id)
+    if not cancelled:
+        raise HTTPException(status_code=400, detail=f"Task '{task_id}' cannot be cancelled or not found.")
+    return {"status": "cancelled", "task_id": task_id, "message": f"Task {task_id} cancelled."}
+
+
+# ── Phase 3: Semantic Response Cache Endpoints ───────────────────────────────
+
+@app.get("/api/cache/stats")
+async def get_cache_stats():
+    """Returns semantic vector cache telemetry, hit rates, and FinOps savings."""
+    return semantic_cache.get_stats()
+
+
+@app.post("/api/cache/clear")
+async def clear_cache():
+    """Purges all entries from the semantic response cache."""
+    semantic_cache.clear()
+    return {"status": "cleared", "message": "Semantic response cache cleared."}
+
+
 @app.get("/api/repos/config")
 async def get_repo_configs():
     """Returns all repository sync configurations (default auto_sync is False)."""
@@ -679,16 +753,61 @@ async def chat_sse(request: ChatRequest):
 
     async def event_generator() -> AsyncGenerator[str, None]:
         recorded_tool_calls = []
+        recorded_citations = []
         full_response = ""
+        agent_mode_str = "multi" if use_multi else "single"
 
         try:
             # Inform frontend of agent lifecycle start with session_id, trace_id, and mode
-            yield f"data: {json.dumps({'type': 'agent_start', 'query': request.query, 'session_id': session_id, 'trace_id': trace.trace_id, 'agent_mode': 'multi' if use_multi else 'single'})}\n\n"
+            yield f"data: {json.dumps({'type': 'agent_start', 'query': request.query, 'session_id': session_id, 'trace_id': trace.trace_id, 'agent_mode': agent_mode_str})}\n\n"
             await asyncio.sleep(0.02)
 
+            # ── Phase 3: Semantic Vector Response Cache Lookup ────────────────
+            vs = get_vector_store()
+            query_embedding = None
+            try:
+                query_embedding = vs.embed_query(request.query)
+                cached_entry, sim_score = semantic_cache.lookup(
+                    query=request.query,
+                    query_embedding=query_embedding,
+                    agent_mode=agent_mode_str,
+                )
+            except Exception as e:
+                logger.warning(f"Semantic cache lookup error: {e}")
+                cached_entry, sim_score = None, 0.0
+
+            if cached_entry:
+                logger.info(f"Serving semantic cache hit for '{request.query[:40]}' (Similarity: {sim_score:.4f})")
+                yield f"data: {json.dumps({'type': 'thought', 'content': f'⚡ Semantic Cache Hit ({(sim_score * 100):.1f}% similarity). Serving verified response with zero token cost.'})}\n\n"
+                await asyncio.sleep(0.02)
+
+                if cached_entry.citations:
+                    yield f"data: {json.dumps({'type': 'citations', 'sources': cached_entry.citations})}\n\n"
+
+                yield f"data: {json.dumps({'type': 'llm_start'})}\n\n"
+                # Ultra-fast smooth token streaming
+                words = cached_entry.answer.split(" ")
+                full_response = cached_entry.answer
+                for i, w in enumerate(words):
+                    tok = w + (" " if i < len(words) - 1 else "")
+                    yield f"data: {json.dumps({'type': 'content', 'content': tok, 'token': tok})}\n\n"
+                    await asyncio.sleep(0.006)
+
+                yield f"data: {json.dumps({'type': 'llm_done', 'full_response': cached_entry.answer})}\n\n"
+
+                trace.finish()
+                summary_dict = trace.to_summary_dict()
+                summary_dict["cache_hit"] = True
+                summary_dict["similarity_score"] = round(sim_score, 4)
+                summary_dict["estimated_cost_usd"] = 0.0
+
+                yield f"data: {json.dumps({'type': 'telemetry', 'data': summary_dict})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'trace_id': trace.trace_id, 'cache_hit': True})}\n\n"
+                return
+
+            # Cache miss — proceed with normal multi-step agent execution
             history = [{"role": t.role, "content": t.content} for t in request.conversation_history]
 
-            # Run agent loop (ReAct single-agent OR Supervisor multi-agent)
             async for event in agent.run(
                 query=request.query,
                 source_filter=request.source_filter,
@@ -707,6 +826,8 @@ async def chat_sse(request: ChatRequest):
                 elif ev_type == "tool_result" and recorded_tool_calls:
                     recorded_tool_calls[-1]["summary"] = event.get("summary")
                     recorded_tool_calls[-1]["result"] = event.get("data")
+                elif ev_type == "citations":
+                    recorded_citations = event.get("sources", [])
                 elif ev_type == "content":
                     full_response += event.get("content", "")
                 elif ev_type == "llm_done":
@@ -714,6 +835,19 @@ async def chat_sse(request: ChatRequest):
                         full_response = event.get("full_response")
 
                 yield f"data: {json.dumps(event)}\n\n"
+
+            # Store completed response into Semantic Cache
+            if query_embedding and full_response and len(full_response.strip()) > 30:
+                try:
+                    semantic_cache.store(
+                        query=request.query,
+                        query_embedding=query_embedding,
+                        answer=full_response,
+                        citations=recorded_citations,
+                        agent_mode=agent_mode_str,
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to store synthesis in semantic cache: {e}")
 
             # Emit terminal signal including session_id & trace_id
             yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'trace_id': trace.trace_id})}\n\n"
