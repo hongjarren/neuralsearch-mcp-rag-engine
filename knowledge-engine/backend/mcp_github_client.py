@@ -14,7 +14,14 @@ from typing import Any, Callable, Coroutine, Dict, List, Optional, Set
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from mcp.shared.exceptions import MCPError
+try:
+    from mcp.shared.exceptions import MCPError
+except ImportError:
+    try:
+        from mcp.shared.exceptions import McpError as MCPError
+    except ImportError:
+        class MCPError(Exception):
+            pass
 from dotenv import load_dotenv
 
 load_dotenv()

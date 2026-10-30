@@ -13,6 +13,7 @@ python-multipart==0.0.9
 asyncpg==0.31.0
 aiosqlite==0.22.1
 httpx==0.27.2
+mcp>=1.1.2
 # HuggingFace Guardrail: token-classification NER model (dslim/bert-base-NER)
 # Model downloads automatically on first use (~400MB, runs on CPU)
 # transformers pipeline("ner") is already supported by the transformers version above
