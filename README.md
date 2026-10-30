@@ -54,44 +54,44 @@ Standard Retrieval-Augmented Generation (RAG) architectures suffer from three cr
 
 ```mermaid
 flowchart TD
-    User([User / API Client]) -->|Query via SSE| Gateway[FastAPI API Gateway]
+    User(["User / API Client"]) -->|Query via SSE| Gateway["FastAPI API Gateway"]
     
-    subgraph Layer1 [1. Fast-Path Optimization]
-        Gateway --> CacheCheck{Semantic Vector Cache<br/>Threshold ≥ 0.95?}
-        CacheCheck -->|Cache Hit < 50ms| FastStream[Stream Cached Synthesis<br/>Cost: $0.00 | Latency: ~30ms]
+    subgraph Layer1 ["1. Fast-Path Optimization"]
+        Gateway --> CacheCheck{"Semantic Vector Cache<br/>Threshold >= 0.95?"}
+        CacheCheck -->|"Cache Hit (under 50ms)"| FastStream["Stream Cached Synthesis<br/>Cost: $0.00 · Latency: ~30ms"]
         FastStream --> User
     end
 
-    subgraph Layer2 [2. Orchestration & Multi-Agent Routing]
-        CacheCheck -->|Cache Miss| Router{Agent Mode Toggle}
-        Router -->|Single Agent| ReActEngine[ReAct Tool-RAG Engine]
-        Router -->|Multi Agent| Supervisor[Supervisor Agent Orchestrator]
+    subgraph Layer2 ["2. Orchestration & Multi-Agent Routing"]
+        CacheCheck -->|Cache Miss| Router{"Agent Mode Toggle"}
+        Router -->|Single Agent| ReActEngine["ReAct Tool-RAG Engine"]
+        Router -->|Multi Agent| Supervisor["Supervisor Agent Orchestrator"]
         
-        Supervisor --> SpecGH[GitHub Domain Specialist]
-        Supervisor --> SpecJira[Jira Domain Specialist]
-        Supervisor --> SpecKB[Knowledge Base Specialist]
+        Supervisor --> SpecGH["GitHub Domain Specialist"]
+        Supervisor --> SpecJira["Jira Domain Specialist"]
+        Supervisor --> SpecKB["Knowledge Base Specialist"]
     end
 
-    subgraph Layer3 [3. Tool Execution & Human-in-the-Loop]
-        ReActEngine & SpecGH & SpecJira & SpecKB --> ToolRouter{Action Type}
-        ToolRouter -->|Read-Only Retrieval| RAGPipeline[2-Stage Neural RAG]
-        ToolRouter -->|Mutating Action| HITLGate[HITL Approval Gate]
+    subgraph Layer3 ["3. Tool Execution & Human-in-the-Loop"]
+        ReActEngine & SpecGH & SpecJira & SpecKB --> ToolRouter{"Action Type"}
+        ToolRouter -->|Read-Only Retrieval| RAGPipeline["2-Stage Neural RAG"]
+        ToolRouter -->|Mutating Action| HITLGate["HITL Approval Gate"]
         
-        HITLGate -->|Emit Action Card| UserApproval[Operator Review]
-        UserApproval -->|Approve / Reject| ToolExecution[Execute Action via MCP]
+        HITLGate -->|Emit Action Card| UserApproval["Operator Review"]
+        UserApproval -->|"Approve / Reject"| ToolExecution["Execute Action via MCP"]
     end
 
-    subgraph Layer4 [4. Two-Stage Neural Retrieval]
-        RAGPipeline --> DenseSearch[ChromaDB Vector Store<br/>bge-small-en-v1.5: Top-20]
-        DenseSearch --> CrossEncoder[Cross-Encoder Reranker<br/>bge-reranker-base: Top-5]
-        CrossEncoder --> PIIFilter[BERT NER PII Guardrail]
+    subgraph Layer4 ["4. Two-Stage Neural Retrieval"]
+        RAGPipeline --> DenseSearch["ChromaDB Vector Store<br/>bge-small-en-v1.5: Top-20"]
+        DenseSearch --> CrossEncoder["Cross-Encoder Reranker<br/>bge-reranker-base: Top-5"]
+        CrossEncoder --> PIIFilter["BERT NER PII Guardrail"]
     end
 
-    subgraph Layer5 [5. LLM Synthesis & Telemetry]
-        PIIFilter --> LLMCascade[Failover LLM Cascade<br/>Nemotron-70B ➔ Llama-3.3-70B ➔ GPT-4o-mini]
-        LLMCascade --> StreamSSE[Live Token Streaming via SSE]
-        LLMCascade --> AutoCache[Store Vector & Response in Cache]
-        LLMCascade --> Tracer[Distributed Tracer & Cost Tracker]
+    subgraph Layer5 ["5. LLM Synthesis & Telemetry"]
+        PIIFilter --> LLMCascade["Failover LLM Cascade<br/>Nemotron-70B -> Llama-3.3-70B -> GPT-4o-mini"]
+        LLMCascade --> StreamSSE["Live Token Streaming via SSE"]
+        LLMCascade --> AutoCache["Store Vector & Response in Cache"]
+        LLMCascade --> Tracer["Distributed Tracer & Cost Tracker"]
     end
 
     StreamSSE --> User
